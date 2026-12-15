@@ -1,0 +1,57 @@
+name: CI
+
+# Verifiziert den Code auf jedem Push/PR: Unit-, UI- und Integrationstests
+# + Linux-Dir-Build (Packaging) + gepackte UI-Tests (asar + file://).
+# Der Windows-Portable-Build läuft NICHT hier (GitHub-Artefakt-Quota des
+# Free-Plans reicht nicht für das ~200-MB-Artefakt) – er wird separat
+# gebaut und als Release-Asset ausgeliefert (s. README "Windows-Build").
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  core-tests:
+    name: Kern-Tests (Linux, headless)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: osmium-tool + JDK installieren
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y osmium-tool openjdk-21-jdk-headless
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: npm install
+        run: npm install --no-audit --no-fund
+      - name: Unit-Tests
+        run: npm test
+      - name: UI-Tests (headless Chromium)
+        run: |
+          npx playwright install chromium
+          sudo npx playwright install-deps chromium
+          npm run test:ui
+      - name: Integrationstest (OSM→PBF→Geocoding→GraphHopper→Matrix)
+        run: npm run test:integration
+        env:
+          # ACHTUNG: Das apt-Paket "osmium-tool" installiert die Binary als
+          # /usr/bin/osmium (NICHT /usr/bin/osmium-tool) – sonst werden die
+          # Tests still geskippt (fs.existsSync-Pfadcheck).
+          OSMIUM_BIN: /usr/bin/osmium
+          JAVA_BIN: /usr/bin/java
+      - name: Linux dir-Build (Packaging-Verifikation)
+        run: |
+          npm run build:linux
+          # Jar muss als ECHTE Datei neben app.asar liegen (java -jar liest kein asar):
+          test -f "release/linux-unpacked/resources/osrm/graphhopper-web.jar"
+          if npx asar list release/linux-unpacked/resources/app.asar | grep -q graphhopper-web.jar; then
+            echo "FEHLER: graphhopper-web.jar liegt im asar – java -jar kann das nicht lesen."
+            exit 1
+          fi
+          echo "Packaging-Layout OK"
+      - name: Gepackte UI-Tests (asar + file:// – Regression "tote UI")
+        # Lädt die UI aus dem ECHTEN app.asar per file:// (wie die portable
+        # App). Prüft: frische Installation (kein Graph) -> Banner statt
+        # blockierendem Modal-Wizard, UI bleibt bedienbar.
+        run: node --test test/ui/packaged.test.js

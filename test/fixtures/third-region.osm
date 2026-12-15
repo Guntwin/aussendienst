@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<osm version="0.6" generator="aussendienst-test">
+  <!-- Drittes Gebiet mit DISJOINTEN Objekt-IDs (4000er), damit Merge-Tests
+       sauber zählen können (test-network: 100/200, street-no-addr: 300). -->
+  <node id="401" lat="51.000" lon="10.000" visible="true"/>
+  <node id="402" lat="51.000" lon="10.010" visible="true"/>
+  <node id="403" lat="51.010" lon="10.010" visible="true"/>
+  <node id="404" lat="51.010" lon="10.000" visible="true"/>
+  <way id="4000" visible="true">
+    <nd ref="401"/>
+    <nd ref="402"/>
+    <nd ref="403"/>
+    <nd ref="404"/>
+    <nd ref="401"/>
+    <tag k="highway" v="residential"/>
+    <tag k="name" v="Dritter Weg"/>
+  </way>
+</osm>

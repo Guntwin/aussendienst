@@ -1,0 +1,40 @@
+appId: de.aussendienst.routenplaner
+productName: Außendienst Routenplaner
+directories:
+  output: release
+  buildResources: build
+# App-Code + Renderer (in den asar).
+files:
+  - "src/**/*"
+  - "package.json"
+# Große Binärdateien als ECHTE Dateien neben app.asar (nicht in den asar):
+# java -jar / osmium können asar-Dateien nicht lesen.
+extraResources:
+  # v0.8.27: Lizenz- & Third-Party-Doku als sichtbare Dateien im Release
+  # (Open-Source-Compliance: Nutzer sollen die Lizenzen der gebündelten
+  # Komponenten sehen können).
+  - from: "LICENSE"
+    to: "LICENSE"
+  - from: "THIRD-PARTY.md"
+    to: "THIRD-PARTY.md"
+  - from: "resources/osrm/graphhopper-web.jar"
+    to: "osrm/graphhopper-web.jar"
+  # Windows-Tools (werden vom Build-Skript vor dem Packen befüllt):
+  - from: "resources/jre"
+    to: "jre"
+    filter: ["**/*"]
+  - from: "resources/osm"
+    to: "osm"
+    filter: ["**/*"]
+win:
+  # "dir" = entpacktes Verzeichnis → klassisches Portable (Ordner, keine
+  # Adminrechte, Daten neben der .exe). Kein Single-Exe-Target, weil das
+  # zur Laufzeit nach %TEMP% entpackt und so die Daten-Ortlichkeit bricht.
+  target:
+    - dir
+  artifactName: ${productName}-${version}-win64
+linux:
+  target:
+    - dir
+  artifactName: ${productName}-${version}-linux
+npmRebuild: true

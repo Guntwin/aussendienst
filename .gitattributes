@@ -1,0 +1,7 @@
+# Open-Source-Vorbereitung.
+# "export-ignore" schließt Dateien aus `git archive` aus — das
+# Publikations-Skript (scripts/publish-github.sh) nutzt `git archive`
+# für den öffentlichen GitHub-Snapshot. Die Dateien bleiben im
+# Quell-Repository erhalten.
+AGENTS.md export-ignore
+TODO.md export-ignore

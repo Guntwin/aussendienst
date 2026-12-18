@@ -1,0 +1,33 @@
+# Abhängigkeiten
+node_modules/
+
+# Daten & Graph (werden zur Laufzeit erzeugt)
+data/
+*.osm.pbf
+*.osm
+# Test-Fixtures sind KEINE Laufzeit-Daten – sie müssen getrackt sein,
+# damit die Integrationstests (OSM→PBF→Geocoding) im CI laufen.
+!test/fixtures/*.osm
+graphhopper/
+*.osrm
+*.osrm.*
+
+# Build-Artefakte
+dist/
+release/
+
+# Portablen Build-Inputs (werden vom Build-Skript/CI befüllt, s. READMEs).
+# Nur die READMEs sind getrackt, die Binaries nicht.
+resources/jre/*
+!resources/jre/README.md
+resources/osm/*
+!resources/osm/README.md
+
+# Logs & Temp
+*.log
+tmp/
+*.tmp
+
+# OS
+.DS_Store
+Thumbs.db

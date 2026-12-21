@@ -1,0 +1,76 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<osm version="0.6" generator="aussendienst-test">
+  <!-- v0.8.7-Regression: Der osmium-Filter für den Geocoding-Index muss
+       "name" (nicht "highway") verwenden.
+       - "highway" matcht ALLE Straßen (benannt + unbenannt) -> das komplette
+         Straßennetz des Bundeslands landet im V8-Heap -> OOM -> Main-Crash.
+       - "name" matcht nur benannte Straßen (die der Geocoder braucht).
+       Diese Fixture hat eine UNBENANNTEN, nicht-referenzierten Straße (Way 200),
+       die der buggy "highway"-Filter extrahiert, der korrekte "name"-Filter aber
+       verwirft. Zusätzlich: benannte Straße (Way 100) + PLZ-Grenze (Relation 900),
+       deren Polygon die benannte Straße enthält (Cölestin-Szenario: PLZ über
+       das umschließende PLZ-Gebiet bestimmen). -->
+
+  <!-- PLZ-Polygon (Way 400): lat 51.000–51.030, lon 10.000–10.030 -->
+  <node id="40" lat="51.000" lon="10.000" visible="true"/>
+  <node id="41" lat="51.000" lon="10.030" visible="true"/>
+  <node id="42" lat="51.030" lon="10.030" visible="true"/>
+  <node id="43" lat="51.030" lon="10.000" visible="true"/>
+
+  <!-- Way 100: BENANNTEN Straße (highway + name), Centroid (51.005,10.010)
+       liegt IM PLZ-Polygon -> PLZ 12345 über PLZ-Grenze. -->
+  <node id="1" lat="51.005" lon="10.005" visible="true"/>
+  <node id="2" lat="51.005" lon="10.015" visible="true"/>
+
+  <!-- Way 200: UNBENANNTEN Straße (nur highway, kein name, nicht referenziert).
+       Mit dem buggy "highway"-Filter WÜRDE sie extrahiert (der Bug).
+       Mit dem korrekten "name"-Filter wird sie VERWORFEN. -->
+  <node id="3" lat="51.010" lon="10.005" visible="true"/>
+  <node id="4" lat="51.010" lon="10.015" visible="true"/>
+
+  <!-- Way 300: Adress-Way (addr:street + housenumber), Centroid im Polygon. -->
+  <node id="5" lat="51.015" lon="10.005" visible="true"/>
+  <node id="6" lat="51.015" lon="10.015" visible="true"/>
+
+  <!-- Way 400: PLZ-Polygon (unbenannt, Mitglied der Relation 900). -->
+  <way id="400" visible="true">
+    <nd ref="40"/>
+    <nd ref="41"/>
+    <nd ref="42"/>
+    <nd ref="43"/>
+    <nd ref="40"/>
+  </way>
+
+  <!-- Way 100: benannte Straße. -->
+  <way id="100" visible="true">
+    <nd ref="1"/>
+    <nd ref="2"/>
+    <tag k="highway" v="residential"/>
+    <tag k="name" v="Feldstraße"/>
+  </way>
+
+  <!-- Way 200: unbenannte Straße (der Bug-Trigger). -->
+  <way id="200" visible="true">
+    <nd ref="3"/>
+    <nd ref="4"/>
+    <tag k="highway" v="residential"/>
+  </way>
+
+  <!-- Way 300: Adress-Way mit Hausnummer. -->
+  <way id="300" visible="true">
+    <nd ref="5"/>
+    <nd ref="6"/>
+    <tag k="addr:street" v="Adressweg"/>
+    <tag k="addr:housenumber" v="7"/>
+    <tag k="addr:postcode" v="12345"/>
+    <tag k="addr:city" v="Beispiel"/>
+  </way>
+
+  <!-- PLZ-Grenze (boundary=postal_code), Mitglied = Way 400. -->
+  <relation id="900" visible="true">
+    <member type="way" ref="400" role="outer"/>
+    <tag k="boundary" v="postal_code"/>
+    <tag k="postcode" v="12345"/>
+    <tag k="name" v="Beispiel"/>
+  </relation>
+</osm>

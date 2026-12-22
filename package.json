@@ -1,0 +1,36 @@
+{
+  "name": "aussendienst-routenplaner",
+  "productName": "Außendienst Routenplaner",
+  "version": "1.0.0-rc13",
+  "description": "Offline Routenplanung für Außendienstler: Adressen A×B, Distanzmatrix, Karte (OSM), ohne Adminrechte (portable).",
+  "main": "src/main/main.js",
+  "author": "Peter",
+  "license": "MIT",
+  "private": false,
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/Guntwin/aussendienst.git"
+  },
+  "scripts": {
+    "start": "electron .",
+    "dev": "electron . --dev",
+    "test": "node --test \"test/unit/*.test.js\"",
+    "test:integration": "node --test \"test/integration/*.test.js\"",
+    "test:ui": "node --test \"test/ui/*.test.js\"",
+    "test:fast": "npm test && npm run test:ui",
+    "build:win": "electron-builder --win dir",
+    "postbuild:win": "npm rebuild better-sqlite3",
+    "build:linux": "electron-builder --linux dir",
+    "postbuild:linux": "npm rebuild better-sqlite3"
+  },
+  "dependencies": {
+    "archiver": "^7.0.1",
+    "better-sqlite3": "^12.2.0",
+    "yauzl": "^3.4.0"
+  },
+  "devDependencies": {
+    "electron": "^33.0.0",
+    "electron-builder": "^25.1.8",
+    "playwright": "^1.65.1"
+  }
+}

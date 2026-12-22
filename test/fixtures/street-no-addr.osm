@@ -1,0 +1,35 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<osm version="0.6" generator="aussendienst-test">
+  <!-- PLZ-Grenze 99955 (Bad Tennstedt) als geschlossener Polygon-Way.
+       Umschließt die benannte Straße ohne Adress-Tags. -->
+  <node id="301" lat="50.500" lon="11.000" visible="true"/>
+  <node id="302" lat="50.500" lon="11.010" visible="true"/>
+  <node id="303" lat="50.510" lon="11.010" visible="true"/>
+  <node id="304" lat="50.510" lon="11.000" visible="true"/>
+  <way id="3000" visible="true">
+    <nd ref="301"/>
+    <nd ref="302"/>
+    <nd ref="303"/>
+    <nd ref="304"/>
+    <nd ref="301"/>
+    <tag k="boundary" v="postal_code"/>
+    <tag k="postcode" v="99955"/>
+    <tag k="name" v="Bad Tennstedt"/>
+  </way>
+  <!-- Benannte Straße OHNE Adress-Tags (der Normalfall in OSM). -->
+  <node id="311" lat="50.505" lon="11.002" visible="true"/>
+  <node id="312" lat="50.505" lon="11.008" visible="true"/>
+  <way id="3100" visible="true">
+    <nd ref="311"/>
+    <nd ref="312"/>
+    <tag k="highway" v="residential"/>
+    <tag k="name" v="Cölestin-August-Just-Straße"/>
+  </way>
+  <!-- Vergleich: Straße mit Adress-Tags (alt, muss weiterhin funktionieren). -->
+  <node id="321" lat="50.506" lon="11.003" visible="true">
+    <tag k="addr:street" v="Bahnhofstraße"/>
+    <tag k="addr:housenumber" v="3"/>
+    <tag k="addr:postcode" v="99955"/>
+    <tag k="addr:city" v="Bad Tennstedt"/>
+  </node>
+</osm>

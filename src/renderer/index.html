@@ -1,0 +1,651 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+  <meta charset="UTF-8" />
+  <meta http-equiv="Content-Security-Policy"
+        content="default-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self'; img-src 'self' https: data:; connect-src 'self' http://127.0.0.1:* https:;" />
+  <title>Außendienst Routenplaner</title>
+  <link rel="stylesheet" href="leaflet/leaflet.css" />
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">🚚 Außendienst Routenplaner</div>
+    <!-- v0.8.26: Hilfe-Button (Topbar). Öffnet den Hilfe-Dialog (#dlg-help),
+         der den regulären Ablauf + alle Bereiche/Buttons erklärt. no-drag,
+         weil die Topbar eine Ziehl-Leiste ist (app-region: drag). -->
+    <button id="btn-help" class="help-btn" style="app-region: no-drag" title="Hilfe &amp; Bedienung">❓ Hilfe</button>
+    <div class="status-pills">
+      <!-- v0.8.34: Dauerhafter Indikator für laufende Daten-Operationen
+           (sichtbar in JEDEM Tab). Wird vom Main-Prozess gesteuert
+           (pipeline:status) – z. B. beim Graph-Import (Minuten) sieht der
+           Nutzer auch auf dem Matrix-Tab, dass noch gearbeitet wird,
+           statt nur „Graph: –" + „Service: Stop" zu sehen. -->
+      <span id="pill-pipeline" class="pill warn hidden" title="Daten-Operation läuft">⏳ … läuft</span>
+      <span id="pill-graph" class="pill" title="Routing-Graph">Graph: –</span>
+      <span id="pill-routing" class="pill" title="Routing-Service">Service: –</span>
+      <span id="pill-geo" class="pill" title="Geocoding-Index">Geocoding: –</span>
+    </div>
+  </header>
+
+  <!-- Erststart-Hinweis (nicht-modal, blockiert die Bedienung NICHT) -->
+  <div id="first-run-banner" class="first-run-banner hidden">
+    <span>🚚 Noch keine Kartendaten vorhanden – bitte Routing-Graph einrichten.</span>
+    <button id="btn-open-wizard" class="btn primary">Assistent öffnen</button>
+    <button id="btn-dismiss-wizard" class="btn">Später</button>
+  </div>
+
+  <div class="layout">
+    <!-- Linke Leiste: Tabs -->
+    <aside class="sidebar">
+      <nav class="tabs">
+        <button class="tab active" data-tab="adressen">Adressen</button>
+        <button class="tab" data-tab="daten">Daten</button>
+        <button class="tab" data-tab="matrix">Matrix</button>
+        <button class="tab" data-tab="einstellungen">Einstellungen</button>
+      </nav>
+
+      <!-- Adressen -->
+      <section id="tab-adressen" class="tabpane active">
+        <div class="set-switch">
+          <button id="setA" class="setbtn active">Set A (Außendienstler)</button>
+          <button id="setB" class="setbtn">Set B (Kunden)</button>
+        </div>
+        <div class="row">
+          <button id="btn-import" class="btn">📥 CSV importieren</button>
+          <button id="btn-add" class="btn">＋ Adresse</button>
+          <button id="btn-geocode" class="btn" title="Geocodiert beide Sets (A + B), bevor die Anzahl der offenen Adressen gezählt wird">🎯 Geocoden (beide Sets)</button>
+          <!-- v0.8.31: „Alles löschen" – leert das AKTIVE Set (A oder B).
+               Bestätigungs-Dialog mit Backup-Hinweis (Daten sind danach nur
+               über ein Backup wiederherstellbar). -->
+          <button id="btn-clear-set" class="btn danger" title="Löscht ALLE Adressen des aktuell angezeigten Sets (A oder B)">🗑 Alles löschen</button>
+        </div>
+        <!-- v0.8.23: Geocoding-Fortschritt (Batch-Transaktionen, s. main.js).
+             Ohne ihn fror das Fenster bei großen Sets ohne Feedback ein. -->
+        <div id="geo-progress" class="progress hidden"><div class="bar"></div></div>
+        <div id="geo-phase" class="osm-phase hidden"></div>
+        <div class="hint">Schema: <code>ID;Straße;PLZ;Ort</code></div>
+        <!-- PUNKT 8: Suchmaske – filtert die Adressliste des aktiven Sets
+             (ID, Straße, PLZ, Ort), client-seitig. -->
+        <div class="addr-search">
+          <input id="addr-search" type="search" placeholder="🔍 Suchen (ID, Straße, PLZ, Ort)…" autocomplete="off" />
+          <!-- v1.0.0-rc7 (Issue #7): Filter "nicht geocodiert" – zeigt nur
+               Adressen ohne gültige Koordinaten (offen, mehrere Treffer,
+               nicht gefunden) des aktiven Sets (A oder B). -->
+          <label class="addr-filter" title="Nur Adressen ohne Koordinaten anzeigen (offen, mehrere Treffer, nicht gefunden)">
+            <input type="checkbox" id="addr-filter-ungeocoded" /> Nicht geocodiert
+          </label>
+          <span id="addr-search-count" class="addr-search-count hidden"></span>
+        </div>
+        <div id="addr-list" class="addr-list"></div>
+      </section>
+
+      <!-- Daten -->
+      <section id="tab-daten" class="tabpane">
+        <h3>Bundesländer</h3>
+        <div id="bl-list" class="bl-list"></div>
+        <div class="row">
+          <button id="btn-dl" class="btn primary">⬇ Ausgewählte laden</button>
+          <button id="btn-wizard" class="btn">🚀 Assistent</button>
+        </div>
+        <div id="osm-progress" class="progress hidden"><div class="bar"></div></div>
+        <!-- v0.8.14: Phasen-Text unter dem Balken (Master/Geocoding/Graph).
+             Ohne ihn lief der Graph-Bau (die längste Phase) unsichtbar. -->
+        <div id="osm-phase" class="osm-phase hidden"></div>
+        <div class="row">
+          <button id="btn-update" class="btn">🔄 Daten aktualisieren</button>
+        </div>
+        <div id="update-status" class="hint"></div>
+
+        <!-- v0.8.21: Pipeline vereinfacht. Master-Daten + Geocoding-Index
+             laufen AUTOMATISCH nach jedem Download / „Daten aktualisieren“
+             (schnell, osmium) – es gibt dafür keine Buttons mehr (die waren
+             die Fehlerquelle: Klick während laufender Operation -> „läuft
+             bereits“-Fehler). Der Routing-Graph-Import ist Teil von
+             „Daten aktualisieren“ (langsam, RAM-hungrig).
+             v0.8.22: Auch der Routing-Service startet AUTOMATISCH (beim
+             App-Start und bei Bedarf, wenn Routen berechnet werden) – es
+             gibt keinen Start-Button mehr. Der Status unten zeigt, ob der
+             Service läuft. -->
+        <h3>Pipeline</h3>
+        <div class="hint">
+          Master-Daten, Geocoding-Index und Routing-Graph werden
+          <b>automatisch</b> nach jedem Download / „Daten aktualisieren“
+          gebaut. Der Routing-Service startet <b>automatisch</b> – Sie müssen
+          ihn nie manuell starten.
+        </div>
+        <div class="row">
+          <button id="btn-saum" class="btn">🪄 Fehlende Bundesländer nachladen</button>
+        </div>
+        <div class="hint">Nicht geocodete Adressen werden offline per PLZ-Vorsilbe einem
+          Bundesland zugeordnet; fehlende Bundesländer werden von Geofabrik nachgeladen
+          (Master + Geocoding-Index + Geocoding werden automatisch aktualisiert).</div>
+        <!-- v0.8.33: Abgeleitete Daten neu bauen (Master → Index → Graph), OHNE
+             OSM-Download. Wichtig nach einem Backup-Restore: app.db (inkl.
+             Geocoding-Index + Matrix-Cache) kommt aus dem Backup, der lokale
+             Routing-Graph aber aus den alten OSM-Daten -> Matrix/Routen
+             schlagen fehl. Der Button baut alles aus den vorhandenen PBFs neu. -->
+        <div class="row">
+          <button id="btn-rebuild" class="btn" title="Master-Daten, Geocoding-Index und Routing-Graph aus den vorhandenen OSM-Daten neu bauen (ohne Download)">🔁 Abgeleitete Daten neu bauen</button>
+        </div>
+        <div class="hint">Baut Master-Daten, Geocoding-Index und Routing-Graph aus den
+          <b>vorhandenen</b> OSM-Daten neu (ohne Download). Nötig nach einem
+          <b>Backup-Restore</b> (der Routing-Graph stammt sonst aus den alten Daten)
+          oder wenn die Matrix Zellen „–" zeigt.</div>
+        <div class="row">
+          <button id="btn-clear-tiles" class="btn">🧹 Kachel-Cache leeren</button>
+        </div>
+        <div class="hint">Gesehene Kartenkacheln werden lokal gecacht und stehen offline zur Verfügung.</div>
+
+        <!-- v0.8.25: Backup + Restore (Punkt 4). app.db enthält den kompletten
+             Kern-Datensatz (Adressen, Matrix-Cache, Einstellungen,
+             Geocoding-Index); OSM-Daten sind optional (groß, re-downloadbar). -->
+        <h3>Backup</h3>
+        <div class="hint" id="backup-status">Wird geladen…</div>
+        <div class="row">
+          <button id="btn-backup" class="btn">💾 Backup erstellen</button>
+          <button id="btn-restore" class="btn">♻️ Restore…</button>
+        </div>
+        <div class="hint">Das Backup ist eine Zip-Datei: Adressen, Matrix-Cache,
+          Einstellungen und Geocoding-Index (app.db) sind immer enthalten;
+          die OSM-Daten (groß, können neu geladen werden) optional.</div>
+        <div id="data-status" class="data-status"></div>
+      </section>
+
+      <!-- Matrix -->
+      <section id="tab-matrix" class="tabpane">
+        <div class="row">
+          <button id="btn-matrix-calc" class="btn primary">🧮 Matrix berechnen</button>
+          <!-- v0.8.14: Cache ignorieren und neu berechnen. Wichtig, wenn der
+               Cache NULL-Werte enthält (Matrix wurde berechnet, während der
+               Routing-Service gestoppt war -> alle Zellen "–"). -->
+          <button id="btn-matrix-recalc" class="btn" title="Cache ignorieren und neu berechnen (falls Zellen „–" zeigen)">🔁 Neu berechnen</button>
+          <button id="btn-matrix-export" class="btn" title="Matrix als CSV-Datei speichern">⬇ CSV herunterladen</button>
+          <button id="btn-matrix-big" class="btn" title="Matrix in eigenem maximierten Fenster anzeigen">⛶ Groß anzeigen</button>
+        </div>
+        <div class="hint">Alle A×B-Entfernungen (km) und Fahrzeiten (min).
+          Die Matrix ist für die schmale Leiste zu groß – „Groß anzeigen“ öffnet
+          sie in einem eigenen maximierten Fenster, „CSV herunterladen“ speichert
+          sie als Datei.</div>
+        <div id="matrix-wrap" class="matrix-wrap"></div>
+      </section>
+
+      <!-- Einstellungen
+           v0.8.18: Jedes Feld liegt UNTER seinem Titel (vorher: Input im
+           Label), zwischen den Einstellungen eine Trennlinie. Die Felder
+           sind editierbar (klare Input-Styles) + „Standard wiederherstellen"
+           setzt ALLE Einstellungen (Kartenkacheln, Geofabrik, Port,
+           Update-Intervall) auf die Standardwerte zurück. -->
+      <section id="tab-einstellungen" class="tabpane">
+        <div class="set-group">
+          <div class="set-title">Kartenkacheln-URL</div>
+          <input id="set-tileUrl" type="text" class="set-input" />
+          <div class="hint">Standard: OSM.de (tile.openstreetmap.de). OSM-Tiles sind nur für geringe Auslastung zugelassen – bei 403-Fehlern oder höherem Volumen eigenen/geeigneten Tile-Server eintragen (Usage-Policy: openstreetmap.org/usage_policy).</div>
+        </div>
+        <div class="set-group">
+          <div class="set-title">Geofabrik-URL</div>
+          <input id="set-geofabrikUrl" type="text" class="set-input" />
+        </div>
+        <div class="set-group">
+          <div class="set-title">HTTP-Proxy (OSM-Download + Kartenkacheln)</div>
+          <input id="set-proxyUrl" type="text" class="set-input" placeholder="z. B. http://proxy.firma.de:8080" />
+          <div class="hint">Leer = Direktverbindung. Hinter einer Firewall, die nur einen Proxy-Port freigibt, hier den HTTP-Proxy eintragen (Format <code>http://host:port</code>, optional <code>http://user:pass@host:port</code>). Betrifft den OSM-Daten-Download (Geofabrik) UND die Kartenkacheln – ohne Proxy bleibt die Karte hinter einer Firewall leer.</div>
+        </div>
+        <div class="set-group">
+          <div class="set-title">Routing-Port</div>
+          <input id="set-ghPort" type="number" class="set-input" />
+        </div>
+        <div class="set-group">
+          <div class="set-title">Update-Intervall (Tage)</div>
+          <input id="set-updateIntervalDays" type="number" class="set-input" />
+        </div>
+        <div class="set-actions">
+          <button id="btn-save-settings" class="btn primary">💾 Speichern</button>
+          <button id="btn-reset-settings" class="btn" title="Setzt Kartenkacheln, Geofabrik, Proxy, Port und Update-Intervall auf die Standardwerte zurück">↩️ Standard wiederherstellen</button>
+        </div>
+      </section>
+    </aside>
+
+    <!-- v0.8.13: Resizer – linke Leiste per Drag vergrößern/verkleinern.
+         Breite wird in localStorage persistiert (sidebarWidth). -->
+    <div id="sidebar-resizer" class="sidebar-resizer"
+         title="Ziehen, um die linke Leiste zu vergrößern/verkleinern"></div>
+
+    <!-- Karte -->
+    <main class="map-area">
+      <div id="map"></div>
+      <div class="map-controls">
+        <label class="chk"><input type="checkbox" id="chk-showA" checked> Set A anzeigen</label>
+        <label class="chk"><input type="checkbox" id="chk-showB" checked> Set B anzeigen</label>
+        <!-- v0.8.14: „Routen anzeigen" ist VORBELEGT (Nutzer-Wunsch). Die
+             Auswahl wird in localStorage gemerkt (mapControls). -->
+        <label class="chk"><input type="checkbox" id="chk-routes" checked> Routen anzeigen</label>
+      </div>
+      <!-- PUNKT 10: Routen-Filter – nur die 10 kürzesten Strecken anzeigen.
+           v0.8.18: Umbenannt in „Routen-Filter" + vertikal angeordnet
+           (Titel Zeile 1, dann 3 Buttons je eine Zeile = 4 Zeilen). -->
+      <div id="route-filter" class="route-filter hidden">
+        <span class="rf-title">Routen-Filter:</span>
+        <button id="rf-all" class="btn rf active">Alle</button>
+        <button id="rf-dist" class="btn rf">Top 10 km</button>
+        <button id="rf-time" class="btn rf">Top 10 min</button>
+      </div>
+      <div id="filter-info" class="filter-info hidden"></div>
+      <div id="map-hint" class="map-hint hidden"></div>
+      <!-- v1.0.0-rc3 (Issue #2): Kachel-Fehler-Banner. Wenn Kacheln nicht
+           geladen werden können (z. B. Firewall blockiert den Tile-Server),
+           zeigt die Karte leer – ohne jede Erklärung. Dieser Banner macht die
+           Ursache sichtbar (statt "Karte wird nicht angezeigt" ohne Grund). -->
+      <div id="tile-error-banner" class="tile-error-banner hidden"></div>
+    </main>
+  </div>
+
+  <!-- Untere rechte Ecke: Offline-Schalter + Diagnose-Button in einer Zeile.
+       Der Diagnose-Button wird von diag.js hier hinein eingebunden. -->
+  <div id="corner-controls">
+    <!-- Offline Karten (an/aus): An = Karte nur auf die geladenen Kartendaten
+         begrenzen (Offline). Aus = komplette Online-Karte. -->
+    <label class="offline-toggle" title="An: Karte nur auf die geladenen Kartendaten begrenzen (Offline). Aus: komplette Online-Karte.">
+      <span class="switch">
+        <input type="checkbox" id="chk-offline" checked>
+        <span class="slider"></span>
+      </span>
+      <span>Offline Karten</span>
+    </label>
+  </div>
+
+  <!-- Erststart-Assistent -->
+  <dialog id="dlg-wizard" class="wizard">
+    <h3>🚀 Erststart-Assistent</h3>
+    <div class="wizard-steps" id="wizard-steps">
+      <span class="wstep active" data-step="1">1. Bundesländer</span>
+      <span class="wstep" data-step="2">2. Download</span>
+      <span class="wstep" data-step="3">3. Master</span>
+      <span class="wstep" data-step="4">4. Geocoding</span>
+      <span class="wstep" data-step="5">5. Graph</span>
+      <span class="wstep" data-step="6">6. Start</span>
+    </div>
+    <div class="wizard-body">
+      <!-- Schritt 1: Bundesländer wählen -->
+      <div class="wpane" id="wpane-1">
+        <p>Wählen Sie die Bundesländer, für die Kartendaten geladen werden sollen.</p>
+        <div id="wiz-bl-list" class="bl-list"></div>
+        <div class="row">
+          <button id="wiz-all" class="btn">Alle wählen</button>
+          <button id="wiz-none" class="btn">Keine wählen</button>
+        </div>
+      </div>
+      <!-- Schritt 2: Download -->
+      <div class="wpane hidden" id="wpane-2">
+        <p id="wiz-dl-text">Bundesländer werden geladen…</p>
+        <div id="wiz-dl-progress" class="progress"><div class="bar"></div></div>
+        <div id="wiz-log-label" class="wiz-log-label">Protokoll</div>
+        <div id="wiz-dl-log" class="wiz-log"></div>
+      </div>
+      <!-- Schritt 3: Master -->
+      <div class="wpane hidden" id="wpane-3">
+        <p>Master-Daten werden zusammengeführt (osmium)…</p>
+        <div class="wiz-busy">⏳</div>
+      </div>
+      <!-- Schritt 4: Geocoding-Index -->
+      <div class="wpane hidden" id="wpane-4">
+        <p>Geocoding-Index wird aus den OSM-Daten gebaut…</p>
+        <div class="wiz-busy">⏳</div>
+      </div>
+      <!-- Schritt 5: Graph -->
+      <div class="wpane hidden" id="wpane-5">
+        <p>Routing-Graph wird importiert. <b>Das kann je nach Datenmenge mehrere Minuten dauern.</b></p>
+        <div class="wiz-busy">⏳</div>
+      </div>
+      <!-- Schritt 6: Fertig -->
+      <div class="wpane hidden" id="wpane-6">
+        <p>✅ Alles fertig! Der Routing-Service läuft.</p>
+        <p>Importieren Sie jetzt Ihre Adressen (Set A: Außendienstler, Set B: Kunden)
+           über den Reiter <b>Adressen</b> (Schema: <code>ID;Straße;PLZ;Ort</code>).</p>
+      </div>
+    </div>
+    <menu>
+      <button id="wiz-later" class="btn">Später</button>
+      <button id="wiz-back" class="btn" disabled>Zurück</button>
+      <button id="wiz-next" class="btn primary">Weiter</button>
+    </menu>
+  </dialog>
+
+  <!-- Bundesland-Erkennung (v0.8.4): Nach dem Geocoding werden nicht
+       geocodete Adressen OFFLINE per PLZ-Vorsilbe einem Bundesland
+       zugeordnet. Fehlende Bundesländer werden zum Nachladen (Geofabrik)
+       angeboten; Grenze-PLZs (z. B. 07xxx) zeigen mehrere Kandidaten. -->
+  <dialog id="dlg-bl-offer">
+    <h3>🪄 Adressen ohne Koordinaten</h3>
+    <!-- v0.8.8: Inhalt in .body einrücken. dialog hat padding:0, und die
+         direkten Kinder (<p>, die Wrap-Container) hatten KEIN horizontales
+         Padding -> Text + Ladebalken liefen bis an den Fenster-Rand. .body
+         (14px 16px) ist dasselbe Muster wie der Wizard (.wizard-body). -->
+    <div class="body">
+      <p><b id="bl-offer-count">0</b> Adressen haben noch keine Koordinaten
+         <span id="bl-offer-count-detail" class="bl-offer-count-detail"></span>.
+         Aus der PLZ-Vorsilbe lassen sich die folgenden fehlenden
+         Bundesländer ableiten – jetzt von Geofabrik laden?</p>
+      <div id="bl-offer-suggest-wrap">
+        <div class="bl-offer-h">Fehlende Bundesländer – jetzt laden?</div>
+        <div id="bl-offer-list" class="bl-offer-list"></div>
+      </div>
+      <div id="bl-offer-nohelp-wrap" class="hidden">
+        <div class="bl-offer-h">Kein Nachladen möglich (keine gültige PLZ):</div>
+        <div id="bl-offer-nohelp" class="bl-offer-list"></div>
+      </div>
+      <!-- v0.8.6: Fortschritt beim Nachladen (Download + Master + Geocoding).
+           Ohne diesen Balken wusste der Nutzer nicht, ob überhaupt geladen wird. -->
+      <div id="bl-offer-progress-wrap" class="hidden">
+        <div id="bl-offer-progress-text" class="bl-offer-h">Lade…</div>
+        <div id="bl-offer-progress" class="progress"><div class="bar"></div></div>
+      </div>
+      <!-- v0.8.8: Hinweis auf die Geocoding-Log-Datei. Zeigt, wo die
+           Diagnose zu den "offenen" Adressen steht (für Support teilbar). -->
+      <p id="bl-offer-log-hint" class="bl-offer-log-hint hidden"></p>
+    </div>
+    <menu>
+      <button id="bl-offer-cancel" class="btn">Später</button>
+      <button id="bl-offer-apply" class="btn primary">Jetzt laden</button>
+    </menu>
+  </dialog>
+
+  <!-- Geocoding-Abfrage (uneindeutig) -->
+  <!-- Punkt 5: statt unbrauchbarer Roh-Koordinaten zeigt der Dialog einen
+       Kartenausschnitt mit nummerierten Kandidaten + strukturierte Liste. -->
+  <dialog id="dlg-geo">
+    <h3>Adresse auswählen</h3>
+    <p id="dlg-geo-q"></p>
+    <div id="dlg-geo-map" class="geo-map"></div>
+    <div id="dlg-geo-opts"></div>
+    <menu>
+      <button id="dlg-geo-cancel" class="btn">Abbrechen</button>
+    </menu>
+  </dialog>
+
+  <!-- v0.8.20: Warnung beim Gesamt-Geocoding, wenn bereits Kodierungen
+       vorhanden sind (inkl. manueller Pins). -->
+  <dialog id="dlg-geo-overwrite">
+    <h3>⚠️ Vorhandene Kodierungen</h3>
+    <p id="geo-overwrite-text"></p>
+    <menu>
+      <button id="geo-overwrite-open" class="btn primary">Nur offene geocodieren</button>
+      <button id="geo-overwrite-all" class="btn">Alle neu geocodieren (überschreiben)</button>
+      <button id="geo-overwrite-cancel" class="btn">Abbrechen</button>
+    </menu>
+  </dialog>
+
+  <!-- v0.8.24: Generischer Bestätigungs-Dialog (ersetzt die nativen
+       window.confirm-Aufrufe, die im Windows-Style statt im App-Design
+       gerendert wurden). confirmDialog() in app.js füllt Titel/Text/
+       Button-Text und liefert Promise<boolean>. -->
+  <dialog id="dlg-confirm">
+    <h3 id="dlg-confirm-title">Bestätigen</h3>
+    <div class="body">
+      <p id="dlg-confirm-text" class="confirm-text"></p>
+    </div>
+    <menu>
+      <button id="dlg-confirm-cancel" class="btn">Abbrechen</button>
+      <button id="dlg-confirm-ok" class="btn primary">OK</button>
+    </menu>
+  </dialog>
+
+  <!-- v0.8.25: CSV-Import-Vorschau (Punkt 6). Zeigt VOR dem Import, was
+       drin ist (Zeilen, Duplikate gegen das aktive Set, Zeilen ohne PLZ)
+       und fragt die Duplikat-Strategie: überspringen / überschreiben /
+       zusätzlich anlegen. -->
+  <dialog id="dlg-csv-preview">
+    <h3>📥 CSV-Import (Set <span id="csv-preview-set">A</span>)</h3>
+    <div class="body">
+      <p id="csv-preview-file" class="csv-preview-file"></p>
+      <div id="csv-preview-counts" class="csv-preview-counts"></div>
+      <p id="csv-preview-dup-hint" class="hidden">
+        Duplikate = Adressen mit derselben ID, die im Set bereits existieren.
+      </p>
+      <!-- v1.0.0-rc5 (Issue #5): Übersprungene Zeilen SICHTBAR machen
+           (bisher still -> "Import unvollständig, keine Fehlermeldung"). -->
+      <p id="csv-preview-skip-hint" class="csv-preview-skip-hint hidden"></p>
+      <div id="csv-preview-strategy" class="radio-group">
+        <label class="radio"><input type="radio" name="csv-strategy" value="skip" checked />
+          <span>Duplikate <b>überspringen</b> (bestehende bleiben unverändert)</span></label>
+        <label class="radio"><input type="radio" name="csv-strategy" value="overwrite" />
+          <span>Duplikate <b>überschreiben</b> (Straße/PLZ/Ort aus der CSV, Status zurück auf „offen")</span></label>
+        <label class="radio"><input type="radio" name="csv-strategy" value="new" />
+          <span>Duplikate <b>zusätzlich anlegen</b> (neue Adressen mit neuer ID)</span></label>
+      </div>
+    </div>
+    <menu>
+      <button id="csv-preview-cancel" class="btn">Abbrechen</button>
+      <button id="csv-preview-import" class="btn primary">Importieren</button>
+    </menu>
+  </dialog>
+
+  <!-- v0.8.25: Backup-Dialog (Punkt 4). „Backup erstellen": Ziel-Pfad +
+       OSM-Daten optional miteinbeziehen (groß, re-downloadbar). -->
+  <dialog id="dlg-backup">
+    <h3>💾 Backup erstellen</h3>
+    <div class="body">
+      <!-- v0.8.32: Der „Speichern unter"-Dialog geht DIREKT auf (Nutzer-
+           Wunsch: Speicherort beim Anlegen wählen). Der Pfad wird hier nur
+           noch angezeigt (readonly) – kein „Durchsuchen"-Button mehr. -->
+      <label>Ziel-Datei
+        <input id="backup-path" type="text" readonly />
+      </label>
+      <label class="chk"><input type="checkbox" id="backup-include-osm" />
+        OSM-Daten miteinbeziehen (groß, können auch neu geladen werden)</label>
+    </div>
+    <menu>
+      <button id="backup-cancel" class="btn">Abbrechen</button>
+      <button id="backup-ok" class="btn primary">Backup erstellen</button>
+    </menu>
+  </dialog>
+
+  <!-- v0.8.26: Hilfe & Bedienung. Erklärt den regulären Ablauf (Erststart mit
+       Assistent → Adressen → Matrix) und alle Bereiche inkl. der dort
+       vorkommenden Buttons. Breiter, scrollbarer Dialog. -->
+  <dialog id="dlg-help" class="help">
+    <h3>❓ Hilfe &amp; Bedienung</h3>
+    <div class="help-body">
+      <p class="help-intro">
+        Der <b>Außendienst Routenplaner</b> plant Touren <b>pro Ansicht</b>: Sie
+        laden Ihre Adressen, geocodieren sie (Koordinaten aus den OSM-Kartendaten),
+        berechnen die Distanz- und Fahrzeit-Matrix und sehen alles auf der Karte.
+        Das Tool ist ein <b>Planungs-Werkzeug</b> – es führt keine festen Pläne oder
+        Besuchs-Status.
+      </p>
+
+      <h4>1. Erster Start (Assistent)</h4>
+      <p>Beim allerersten Start ist noch keine Kartendaten vorhanden. Der
+        <b>Erststart-Assistent</b> (Banner oben, Button „Assistent öffnen“ oder
+        „🚀 Assistent“ im Daten-Tab) führt Schritt für Schritt durch:</p>
+      <ol class="help-steps">
+        <li><b>Bundesländer</b> wählen, für die Kartendaten geladen werden.</li>
+        <li><b>Download</b> der OSM-Daten (mit Fortschrittsbalken + Protokoll).</li>
+        <li><b>Master</b> – die Daten werden zusammengeführt (osmium).</li>
+        <li><b>Geocoding</b> – der Adress-Index wird aus den OSM-Daten gebaut.</li>
+        <li><b>Graph</b> – der Routing-Graph wird importiert (kann mehrere Minuten dauern).</li>
+        <li><b>Start</b> – der Routing-Service läuft, Sie können Adressen importieren.</li>
+      </ol>
+      <p class="hint">Sobald Master + Graph + Geocoding-Index vorhanden sind, ist der
+        Assistent nicht mehr nötig (der Button blendet sich aus).</p>
+
+      <h4>2. Adressen (Tab „Adressen“)</h4>
+      <p>Zwei Sets: <b>Set A</b> (Außendienstler) und <b>Set B</b> (Kunden). Über die
+        Umschalter oben links wählen Sie, welches Set Sie bearbeiten.</p>
+      <ul class="help-btns">
+        <li><b>📥 CSV importieren</b> – CSV-Datei laden (Schema <code>ID;Straße;PLZ;Ort</code>).
+          Vor dem Import erscheint eine <b>Vorschau</b> (Zeilen, Duplikate, Zeilen ohne PLZ)
+          mit Duplikat-Strategie: <i>überspringen</i> (Standard), <i>überschreiben</i> oder
+          <i>zusätzlich anlegen</i>.</li>
+        <li><b>＋ Adresse</b> – Adresse manuell anlegen (Dialog mit ID, Straße, PLZ, Ort).</li>
+        <li><b>🎯 Geocoden (beide Sets)</b> – bestimmt für alle Adressen die Koordinaten
+          aus den OSM-Daten. Zeigt Fortschritt („Geocoding A: 450/1200“). Wenn Adressen
+          bereits geocodet sind, wird gefragt: nur offene / alle neu / abbrechen.</li>
+        <li><b>🗑 Alles löschen</b> – löscht <i>alle</i> Adressen des <b>aktiven</b> Sets
+          (A oder B). Mit Bestätigungs-Dialog: Die Aktion ist nicht rückgängig zu
+          machen, die Daten sind danach nur über ein Backup wiederherstellbar.</li>
+      </ul>
+      <p>Die <b>Suchmaske</b> filtert die Adressliste live (ID, Straße, PLZ, Ort).</p>
+      <p><b>Adressliste</b> – jede Zeile zeigt Status-Punkt + ID + Straße/PLZ/Ort und
+        rechts Aktions-Buttons:</p>
+      <ul class="help-btns">
+        <li><b>🎯</b> – diese <i>einzelne</i> Adresse geocoden (Zielscheibe).</li>
+        <li><b>🔎</b> – Diagnose: „Warum ist diese Adresse offen?“ (nur bei offenen).</li>
+        <li><b>🖐</b> – <i>manueller Pin</i>: Standort selbst auf der Karte anklicken
+          (Backup, falls das Geocoding nicht klappt).</li>
+        <li><b>✏️</b> – Adresse bearbeiten.</li>
+        <li><b>🗑</b> – Adresse löschen (mit Bestätigung).</li>
+      </ul>
+      <p><b>Status-Punkte:</b> <span class="dot ok"></span> geocodet ·
+        <span class="dot pending"></span> offen ·
+        <span class="dot multiple"></span> mehrere Treffer ·
+        <span class="dot fail"></span> nicht gefunden. Ein Klick auf den
+        <i>Namen</i> einer Zeile zeigt den Standort auf der Karte.</p>
+
+      <h4>3. Daten (Tab „Daten“)</h4>
+      <ul class="help-btns">
+        <li><b>⬇ Ausgewählte laden</b> – die angehakten Bundesländer von Geofabrik laden.</li>
+        <li><b>🚀 Assistent</b> – Erststart-Assistent öffnen.</li>
+        <li><b>🔄 Daten aktualisieren</b> – OSM-Daten, Master, Geocoding-Index und
+          Routing-Graph aktualisieren (kann dauern).</li>
+        <li><b>🪄 Fehlende Bundesländer nachladen</b> – nicht geocodete Adressen werden
+          offline per PLZ-Vorsilbe einem Bundesland zugeordnet; fehlende werden nachgeladen.</li>
+        <li><b>🔁 Abgeleitete Daten neu bauen</b> – Master-Daten, Geocoding-Index und
+          Routing-Graph aus den <i>vorhandenen</i> OSM-Daten neu bauen (ohne Download).
+          Nötig nach einem <b>Backup-Restore</b> (der Routing-Graph stammt sonst aus den
+          alten Daten) oder wenn die Matrix Zellen „–" zeigt.</li>
+        <li><b>🧹 Kachel-Cache leeren</b> – den lokalen Kartenkachel-Cache löschen.</li>
+        <li><b>💾 Backup erstellen</b> – Zip-Backup der Daten (app.db immer, OSM optional).
+          Der <b>„Speichern unter"-Dialog</b> öffnet sich direkt, dort wählen Sie den
+          Speicherort (Dateiname mit Datum wird vorgeschlagen).</li>
+        <li><b>♻️ Restore…</b> – Daten aus einem Backup-Zip wiederherstellen (ersetzt die
+          aktuellen). Vorher wird die <b>Kompatibilität</b> geprüft: Ein Backup aus einer
+          <i>neueren</i> Version wird abgelehnt (App erst aktualisieren); ein älteres
+          Backup wird automatisch migriert.</li>
+      </ul>
+      <p class="hint">Master, Geocoding-Index und Routing-Graph werden <b>automatisch</b>
+        nach jedem Download / „Daten aktualisieren“ gebaut. Der Routing-Service startet
+        <b>automatisch</b> – Sie müssen ihn nie manuell starten.</p>
+
+      <h4>4. Matrix (Tab „Matrix“)</h4>
+      <p>Die <b>A×B-Matrix</b> berechnet alle Entfernungen (km) und Fahrzeiten (min)
+        zwischen jedem Set-A- und Set-B-Punkt.</p>
+      <ul class="help-btns">
+        <li><b>🧮 Matrix berechnen</b> – nutzt den Cache, wo vorhanden.</li>
+        <li><b>🔁 Neu berechnen</b> – Cache ignorieren und alles neu berechnen
+          (wichtig, wenn Zellen „–“ zeigen).</li>
+        <li><b>⬇ CSV herunterladen</b> – Matrix als CSV-Datei speichern.</li>
+        <li><b>⛶ Groß anzeigen</b> – Matrix in einem eigenen maximierten Fenster
+          (passt in die schmale Leiste nicht).</li>
+      </ul>
+
+      <h4>5. Einstellungen (Tab „Einstellungen“)</h4>
+      <ul class="help-btns">
+        <li><b>Kartenkacheln-URL</b> – Tile-Server (Standard: OSM.de).</li>
+        <li><b>Geofabrik-URL</b> – Download-Server für OSM-Daten.</li>
+        <li><b>HTTP-Proxy (OSM-Download + Kartenkacheln)</b> – leer = Direktverbindung.
+          Hinter einer Firewall, die nur einen Proxy-Port freigibt, hier den
+          HTTP-Proxy eintragen (<code>http://host:port</code>). Betrifft den
+          OSM-Daten-Download UND die Kartenkacheln – ohne Proxy bleibt die
+          Karte hinter einer Firewall leer.</li>
+        <li><b>Routing-Port</b> – Port des Routing-Service (GraphHopper).</li>
+        <li><b>Update-Intervall (Tage)</b> – wie oft „Daten aktualisieren“ fällig ist.</li>
+        <li><b>💾 Speichern</b> – Einstellungen übernehmen.</li>
+        <li><b>↩️ Standard wiederherstellen</b> – alle Einstellungen auf die Defaults zurücksetzen.</li>
+      </ul>
+
+      <h4>6. Karte</h4>
+      <p>Rechts zeigt die Karte die Adressen (Set A/B) und Routen an.</p>
+      <ul class="help-btns">
+        <li><b>Set A anzeigen / Set B anzeigen</b> – die Marker der jeweiligen Sets ein/ausblenden.</li>
+        <li><b>Routen anzeigen</b> – die berechneten Routen ein/ausblenden.</li>
+        <li><b>Routen-Filter</b> (erscheint nach einer Routen-Berechnung):
+          <i>Alle</i> / <i>Top 10 km</i> / <i>Top 10 min</i> – nur die 10 kürzesten Strecken anzeigen.</li>
+        <li><b>Offline Karten</b> (Schalter unten rechts) – <i>An</i>: Karte nur auf die
+          geladenen Kartendaten begrenzen (funktioniert ohne Internet). <i>Aus</i>: komplette Online-Karte.</li>
+      </ul>
+
+      <h4>7. Status &amp; Diagnose</h4>
+      <ul class="help-btns">
+        <li><b>Status-Pills</b> (oben): <i>Graph</i> (Routing-Graph vorhanden),
+          <i>Service</i> (Routing-Service läuft), <i>Geocoding</i> (Index gefüllt).</li>
+        <li><b>🔍 Diagnose</b> (unten rechts) – zeigt den App-Status (Version, geladene
+          Module, erfasste Fehler) und kann die Diagnose kopieren (für Support).</li>
+      </ul>
+
+      <h4>Tipp: Typischer Tagesablauf</h4>
+      <ol class="help-steps">
+        <li>Adressen importieren (CSV) oder manuell anlegen.</li>
+        <li>„🎯 Geocoden (beide Sets)“ – Koordinaten bestimmen.</li>
+        <li>„🧮 Matrix berechnen“ – Entfernungen/Fahrzeiten.</li>
+        <li>Adressen anklicken → Standort + Route auf der Karte.</li>
+        <li>„⛶ Groß anzeigen“ für die komplette Matrix, „⬇ CSV“ zum Export.</li>
+      </ol>
+    </div>
+    <menu>
+      <button id="help-close" class="btn primary">Schließen</button>
+    </menu>
+  </dialog>
+
+  <!-- Adresse anlegen/editieren -->
+  <dialog id="dlg-addr">
+    <h3 id="dlg-addr-title">Adresse</h3>
+    <label>ID (Freitext) <input id="f-ext_id" type="text" /></label>
+    <label>Straße mit Hausnummer <input id="f-street" type="text" /></label>
+    <label>PLZ <input id="f-plz" type="text" /></label>
+    <label>Ort <input id="f-ort" type="text" /></label>
+    <menu>
+      <button id="dlg-addr-cancel" class="btn">Abbrechen</button>
+      <button id="dlg-addr-save" class="btn primary">Speichern</button>
+    </menu>
+  </dialog>
+
+  <!-- v0.8.13: Manueller Pin (Backup, falls Geocoding nicht klappt).
+       Der Nutzer klickt auf der Karte den Standort an; der Marker folgt dem
+       Klick. Speichern setzt lat/lon + geocode_status='manual'. -->
+  <dialog id="dlg-manual-pin">
+    <h3>🖐 Pin manuell setzen</h3>
+    <div class="body">
+      <p id="manual-pin-addr" class="geodiag-addr"></p>
+      <p class="hint" style="margin-top:0">Klicken Sie auf die Karte, um den Standort zu
+         wählen. Zoomen und Verschieben wie gewohnt – der Marker folgt dem letzten Klick.</p>
+      <div id="manual-pin-map" class="geo-map"></div>
+      <p id="manual-pin-coords" class="manual-pin-coords hidden"></p>
+    </div>
+    <menu>
+      <button id="manual-pin-cancel" class="btn">Abbrechen</button>
+      <button id="manual-pin-save" class="btn primary" disabled>Pin speichern</button>
+    </menu>
+  </dialog>
+
+  <!-- v0.8.9: Diagnose einer einzelnen Adresse auf Abruf („Warum offen?").
+       Das Lauf-Log erklärt nur Adressen aus dem letzten Geocoding-Lauf;
+       hier ist JEDER offene Zustand erklärbar (Suchstufen, Index-Statistik,
+       PLZ-Grenz-Zuordnung, ähnliche Straßen). -->
+  <dialog id="dlg-geodiag">
+    <h3>🔎 Warum ist diese Adresse offen?</h3>
+    <div class="body">
+      <p id="geodiag-addr" class="geodiag-addr"></p>
+      <pre id="geodiag-lines" class="geodiag-lines"></pre>
+      <p id="geodiag-hint" class="bl-offer-log-hint hidden"></p>
+    </div>
+    <menu>
+      <button id="geodiag-close" class="btn primary">Schließen</button>
+    </menu>
+  </dialog>
+
+  <div id="toast" class="toast hidden"></div>
+
+  <script src="diag.js"></script>
+  <script src="leaflet/leaflet.js"></script>
+  <!-- Renderer-Logik (thematisch aufgeteilt; app.js zuletzt, setzt __diag appJs=OK) -->
+  <script src="app-map.js"></script>
+  <script src="app-addresses.js"></script>
+  <script src="app-data.js"></script>
+  <script src="app-matrix.js"></script>
+  <script src="app-wizard.js"></script>
+  <!-- v0.8.19: Eigene Titelleiste + Fenster-Buttons (frameless). -->
+  <script src="window-frame.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>

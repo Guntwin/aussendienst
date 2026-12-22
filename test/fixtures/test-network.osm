@@ -1,0 +1,69 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<osm version="0.6" generator="aussendienst-test">
+  <bounds minlat="49.998" minlon="7.999" maxlat="50.004" maxlon="8.003"/>
+  <!-- Hauptstraße (horizontal, lat 50.000) -->
+  <node id="101" lat="50.000" lon="8.000" visible="true">
+    <tag k="addr:street" v="Hauptstraße"/>
+    <tag k="addr:housenumber" v="1"/>
+    <tag k="addr:postcode" v="12345"/>
+    <tag k="addr:city" v="Beispiel"/>
+  </node>
+  <node id="102" lat="50.000" lon="8.001" visible="true">
+    <tag k="addr:street" v="Hauptstraße"/>
+    <tag k="addr:housenumber" v="3"/>
+    <tag k="addr:postcode" v="12345"/>
+    <tag k="addr:city" v="Beispiel"/>
+  </node>
+  <node id="103" lat="50.000" lon="8.002" visible="true">
+    <tag k="addr:street" v="Hauptstraße"/>
+    <tag k="addr:housenumber" v="5"/>
+    <tag k="addr:postcode" v="12345"/>
+    <tag k="addr:city" v="Beispiel"/>
+  </node>
+  <!-- Musterweg (vertikal, lon 8.002) -->
+  <node id="201" lat="50.001" lon="8.002" visible="true">
+    <tag k="addr:street" v="Musterweg"/>
+    <tag k="addr:housenumber" v="1"/>
+    <tag k="addr:postcode" v="54321"/>
+    <tag k="addr:city" v="Test"/>
+  </node>
+  <node id="202" lat="50.002" lon="8.002" visible="true">
+    <tag k="addr:street" v="Musterweg"/>
+    <tag k="addr:housenumber" v="2"/>
+    <tag k="addr:postcode" v="54321"/>
+    <tag k="addr:city" v="Test"/>
+  </node>
+  <node id="203" lat="50.003" lon="8.002" visible="true">
+    <tag k="addr:street" v="Musterweg"/>
+    <tag k="addr:housenumber" v="10"/>
+    <tag k="addr:postcode" v="54321"/>
+    <tag k="addr:city" v="Test"/>
+  </node>
+  <!-- Straßen -->
+  <way id="1000" visible="true">
+    <nd ref="101"/>
+    <nd ref="102"/>
+    <nd ref="103"/>
+    <tag k="highway" v="residential"/>
+    <tag k="name" v="Hauptstraße"/>
+    <tag k="addr:street" v="Hauptstraße"/>
+    <tag k="addr:postcode" v="12345"/>
+    <tag k="addr:city" v="Beispiel"/>
+  </way>
+  <way id="2000" visible="true">
+    <nd ref="201"/>
+    <nd ref="202"/>
+    <nd ref="203"/>
+    <tag k="highway" v="residential"/>
+    <tag k="name" v="Musterweg"/>
+    <tag k="addr:street" v="Musterweg"/>
+    <tag k="addr:postcode" v="54321"/>
+    <tag k="addr:city" v="Test"/>
+  </way>
+  <!-- Verbindung Hauptstraße(103) -> Musterweg(201) -->
+  <way id="3000" visible="true">
+    <nd ref="103"/>
+    <nd ref="201"/>
+    <tag k="highway" v="residential"/>
+  </way>
+</osm>
